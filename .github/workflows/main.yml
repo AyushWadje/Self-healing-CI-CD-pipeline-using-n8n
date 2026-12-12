@@ -26,7 +26,7 @@ jobs:
     steps:
       - name: Trigger n8n webhook
         run: |
-          curl -X POST "${{ secrets.N8N_WEBHOOK_URL }}" \
+          curl --fail-with-body -X POST "${{ secrets.N8N_WEBHOOK_URL }}" \
             -H "Content-Type: application/json" \
             -H "x-webhook-secret: ${{ secrets.N8N_WEBHOOK_SECRET }}" \
             -d '{
