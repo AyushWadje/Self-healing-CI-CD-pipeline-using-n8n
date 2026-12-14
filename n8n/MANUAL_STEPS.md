@@ -5,12 +5,64 @@ This repo keeps the n8n side in `n8n/`:
 ```
 n8n/
 ├── MANUAL_STEPS.md                 # this file
+├── scripts/
+│   └── sanitize-export.py          # removes email addresses and instance id from exports
 ├── snippets/
-│   ├── guardrail-check.js          # paste into a Code node
-│   └── count-attempts.js           # paste into a Code node
+│   ├── guardrail-check.js          # reference copy of the Guardrail Check code node
+│   └── count-attempts.js           # reference copy of the Count Attempts code node
 └── workflows/
-    └── ai-fix-generator.json       # export of workflow 1 (secrets and personal data removed)
+    ├── ai-fix-generator.json       # export of workflow 1 (sanitized)
+    └── ci-result.json              # export of workflow 2 (sanitized)
 ```
+
+## Status
+
+Both workflows are built in the n8n editor. Publish state is set by hand.
+
+| Workflow | n8n ID | Webhook path | State |
+|---|---|---|---|
+| AI Fix Generator | `GI2Nq1DeHfoHpTA5` | `a5ad5d26-02a6-40ae-9041-a2ccf7fdf7ce` | Draft edited, **unpublished** until you publish it |
+| CI Result | `nbbZgyNAQDfwsk9V` | `ci-result-c9e1` | Draft built, **unpublished** |
+
+AI Fix Generator changes made in the editor:
+- Extract AI Response names the branch `ci-fix/<run_id>`.
+- Guardrail Check (Code) is between Extract AI Response and Create Branch.
+- Fix allowed? (IF) sends true to Create Branch. False goes to **Email: AI could not fix this**.
+- Not a fix branch? (IF) stops runs whose branch starts with `ci-fix/`.
+- The early **Send a message** email is deleted.
+
+CI Result nodes:
+- Pass path: **Email: fix passed** sends the PR link and test status.
+- Fail path: **Get PR commits** → **Count Attempts** → **Can retry?**. If yes, the retry chain runs: fetch logs and the PR file, build the retry prompt, call the model, parse the reply, run the guardrail, fetch the SHA from the branch, and push to the same branch. If no, **Email: could not fix** is sent.
+- Cancelled runs (`result` = `cancelled`) stop without retrying.
+
+Before publishing:
+- Set the production webhook URL for CI Result as the GitHub secret `N8N_RESULT_WEBHOOK_URL`. The URL is `https://ayushwadje.app.n8n.cloud/webhook/ci-result-c9e1`. Use the `webhook-test` URL only for test runs.
+- Test with the fake-result `curl` in section 4 first.
+
+## Exporting the workflows
+
+The exports contain your Gmail recipient, so run the sanitizer before committing.
+
+1. In n8n, open each workflow, choose the **⋯** menu next to the name, and choose **Download**. Save them as `n8n/workflows/ai-fix-generator.json` and `n8n/workflows/ci-result.json`.
+2. From the repo root, run:
+
+   ```bash
+   python n8n/scripts/sanitize-export.py n8n/workflows/ai-fix-generator.json n8n/workflows/ci-result.json
+   ```
+
+3. Check the result with `git diff -- n8n/workflows`. The recipient should read `<email-redacted>`, and there should be no `instanceId`.
+
+If you run a self-hosted n8n, you can export from the command line instead of step 1:
+
+```bash
+n8n export:workflow --id=GI2Nq1DeHfoHpTA5 --output=n8n/workflows/ai-fix-generator.json --pretty
+n8n export:workflow --id=nbbZgyNAQDfwsk9V --output=n8n/workflows/ci-result.json --pretty
+```
+
+Then run step 2. The n8n Cloud instance used here does not support this CLI export, so use the UI download.
+
+After importing an export into n8n again, set the Gmail recipient yourself. The placeholder is not a valid address.
 
 n8n cannot be changed from the repo, so these steps are done in the n8n UI. The node names below match `workflows/ai-fix-generator.json`.
 
