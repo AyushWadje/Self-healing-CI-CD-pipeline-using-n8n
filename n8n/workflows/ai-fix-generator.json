@@ -1,0 +1,452 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{$json.body.repo\n}}/actions/runs/{{$json.body.run_id }}/jobs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {}
+      },
+      "id": "9256ced8-a405-43aa-8154-36cb33f7e828",
+      "name": "Fetch Logs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "o6gTaGTbnCOwwl7U",
+          "name": "Github PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $('GitHub Failure Webhook').first().json.body.repo }}/compare/\n{{ $('GitHub Failure Webhook').first().json.body.commit }}~1...{{ $('GitHub Failure Webhook').first().json.body.commit }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {}
+      },
+      "id": "d6e664bd-947e-4580-ab52-4e05274d7a12",
+      "name": "Fetch Change File",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "o6gTaGTbnCOwwl7U",
+          "name": "Github PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Fetch Change File').first().json.files[0].raw_url}}",
+        "options": {}
+      },
+      "id": "845b29f2-d9a5-4c96-a976-dd3e398f6e9f",
+      "name": "Fetch File content",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $('GitHub Failure Webhook').first().json.body;\nconst jobs = $('Fetch Logs').first().json.jobs || [];\n\nconst failedJob = jobs.find(j => j.conclusion === 'failure') || jobs[0];\nconst failedSteps = failedJob?.steps?.filter(s => s.conclusion === 'failure') || [];\n\nconst stepDetails = failedSteps.map(s => `\n  Step: ${s.name}\n  Status: ${s.conclusion}\n  Started: ${s.started_at}\n  Completed: ${s.completed_at}\n`).join('\\n');\n\nconst commitData = $('Fetch Change File').first().json;\nconst changedFiles = commitData.files || [];\n\nconst codeExtensions = ['.js', '.ts', '.py', '.json', '.yml', '.yaml', '.sh', '.java', '.go', '.rb'];\nconst relevantFiles = changedFiles.filter(f =>\n  codeExtensions.some(ext => f.filename.endsWith(ext)) &&\n  f.status !== 'removed'\n);\n\nconst fileContent = $('Fetch File content').first().json;\nconst actualCode = typeof fileContent === 'string'\n  ? fileContent\n  : (fileContent.data || fileContent.content || JSON.stringify(fileContent));\n\nlet filesSection = '';\n\nif (relevantFiles.length > 0) {\n  for (const file of relevantFiles) {\n    const ext = file.filename.split('.').pop();\n    const langMap = {\n      js: 'javascript', ts: 'typescript', py: 'python',\n      json: 'json', yml: 'yaml', yaml: 'yaml',\n      sh: 'bash', java: 'java', go: 'go', rb: 'ruby'\n    };\n    const lang = langMap[ext] || ext;\n\n    filesSection += `File: ${file.filename}\\nStatus: ${file.status}\\n\\`\\`\\`${lang}\\n${actualCode}\\n\\`\\`\\`\\n\\n`;\n  }\n} else {\n  filesSection = 'No relevant code files detected in this commit.';\n}\n\nconst prompt = `\nCI/CD Pipeline Failure Report\n=============================\nRepository: ${payload.repo}\nBranch: ${payload.branch}\nCommit: ${payload.commit}\nTriggered by: ${payload.actor}\nRun ID: ${payload.run_id}\nRun URL: https://github.com/${payload.repo}/actions/runs/${payload.run_id}\n\nFailed Job: ${failedJob?.name || 'Unknown'}\n\nFailed Steps:\n${stepDetails || 'Unknown'}\n\nAll Steps Summary:\n${failedJob?.steps?.map(s => `- ${s.name}: ${s.conclusion}`).join('\\n') || 'None'}\n\nChanged Files in This Commit (${relevantFiles.length} files):\n=============================\n${filesSection}\n=============================\n\nIMPORTANT INSTRUCTIONS:\n- The file_path must be the REAL file that needs fixing from the list above\n- The fixed_code must PRESERVE all existing working code, only fix the bug\n- Do NOT rewrite the entire file from scratch\n- Do NOT use placeholder values\n- Return ONLY valid JSON in this format:\n{\n  \"file_path\": \"actual/file/path.js\",\n  \"fixed_code\": \"complete corrected code here\",\n  \"explanation\": \"brief explanation of what was fixed\"\n}\n`;\n\nreturn [{ json: { prompt } }];"
+      },
+      "id": "b577a0e1-bade-4eec-9895-22b92295c0d8",
+      "name": "Code in JavaScript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are an expert DevOps engineer and Node.js developer.\n\nTASK:\nAnalyze the provided CI/CD failure logs and the source code. Identify the bug and provide\na complete fix.\n\nCONSTRAINTS:\n1. Return ONLY a raw, valid JSON object.\n2. NO markdown, NO code blocks (json), NO conversational text.\n3. The \"branch name\" MUST be unique and specific to the fix (e.g., \"ai-fix/missing-\nexpress-init\"). DO NOT use \"main\" or \"master\".\n4. The \"fixed code\" MUST be the entire file content with the fix applied.\n\nJSON SCHEMA:\n\n\"branch name\": \"ai-fix/brief-description-of-fix\",\n\"file path\": \"the/actual/path/of/the/file/fixed.js\"\n\"fixed code\": \"entire updated file content\",\n\"pr title\": \"fix: brief title of the bug fix\",\n\"pr body\": \"## AI Auto-Fix\\n\\n ** Root Cause Identified :** \\n[Brief description]\\n\n\\n ** Changes Applied :** \\n[List of changes]\"\n}"
+            },
+            {
+              "content": "={{ $json.prompt }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "2aba76d9-41f9-4ee2-84fa-f43948aafbf2",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const output = $input.first().json.output;\nconst raw = output?.[0]?.content?.[0]?.text;\nif (!raw) throw new Error('Output is incorrectly formatted or missing.');\n\nconst cleaned = raw.replace(/```json|```/g, '').trim();\n\nlet parsed;\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  throw new Error('OpenAI did not return valid JSON: ' + cleaned.replace(/\\n/g, '\\\\n'));\n}\n\nconst branchName = parsed.branch_name || parsed['branch name'];\nconst filePath = parsed.file_path || parsed['file path'];\nconst fixedCode = parsed.fixed_code || parsed['fixed code'];\nconst prTitle = parsed.pr_title || parsed['pr title'];\nconst prBody = parsed.pr_body || parsed['pr body'];\n\nif (!fixedCode) {\n  throw new Error('Parsed JSON does not contain fixed_code. Keys found: ' + Object.keys(parsed).join(', '));\n}\n\nconst payload = $('GitHub Failure Webhook').first().json.body;\n\nreturn {\n  branch_name: branchName,\n  file_path: filePath,\n  fixed_code: fixedCode,\n  base64_content: Buffer.from(fixedCode).toString('base64'),\n  pr_title: prTitle,\n  pr_body: prBody,\n  repo: payload.repo,\n  commit: payload.commit\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        0
+      ],
+      "id": "4c4ee403-c1c9-44d4-9ed2-dca3ebda785b",
+      "name": "Extract Ai Responce"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "a5ad5d26-02a6-40ae-9041-a2ccf7fdf7ce",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "noData",
+        "options": {}
+      },
+      "id": "727a218c-f59c-4f2f-b41b-6e70c8d62fbf",
+      "name": "GitHub Failure Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "a5ad5d26-02a6-40ae-9041-a2ccf7fdf7ce",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mWNb41XIcyQDgqda",
+          "name": "N8N_WEBHOOK_SECRET"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.github.com/repos/{{ $json.repo }}/git/refs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"ref\": \"refs/heads/{{ $json.branch_name }}\",\n  \"sha\": \"{{ $json.commit }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1696,
+        0
+      ],
+      "id": "c7f8c7d8-9a00-4761-a9df-646003971aba",
+      "name": "Create Branch",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "o6gTaGTbnCOwwl7U",
+          "name": "Github PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $('Extract Ai Responce').item.json.repo }}/contents/{{ $('Extract Ai Responce').item.json.file_path }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1920,
+        0
+      ],
+      "id": "9a9255c5-9828-4622-bafd-5d6563b9440e",
+      "name": "Get File SHA",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "o6gTaGTbnCOwwl7U",
+          "name": "Github PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.github.com/repos/{{ $('Extract Ai Responce').item.json.repo }}/contents/{{ $('Extract Ai Responce').item.json.file_path }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $('Extract Ai Responce').item.json.pr_title }}"
+            },
+            {
+              "name": "content",
+              "value": "={{ $('Extract Ai Responce').item.json.base64_content }}"
+            },
+            {
+              "name": "sha",
+              "value": "={{ $json.sha }}"
+            },
+            {
+              "name": "branch",
+              "value": "={{ $('Extract Ai Responce').item.json.branch_name }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2144,
+        0
+      ],
+      "id": "cb053fee-1317-48ab-a447-7c8eb6067297",
+      "name": "Push Fixed File",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "o6gTaGTbnCOwwl7U",
+          "name": "Github PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.github.com/repos/{{ $('Extract Ai Responce').item.json.repo }}/pulls",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "={{ $('Extract Ai Responce').item.json.pr_title }}"
+            },
+            {
+              "name": "body",
+              "value": "={{ $('Extract Ai Responce').item.json.pr_body }}"
+            },
+            {
+              "name": "head",
+              "value": "={{ $('Extract Ai Responce').item.json.branch_name }}"
+            },
+            {
+              "name": "base",
+              "value": "main"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2368,
+        0
+      ],
+      "id": "430dd251-f5af-4817-b296-d1a1ff0fe3a9",
+      "name": "Open Pull Request",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "o6gTaGTbnCOwwl7U",
+          "name": "Github PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "<your-email@example.com>",
+        "subject": "CICD Failuer: fixed and Push by AI",
+        "emailType": "text",
+        "message": "=Hello,\n\nThe AI Self-Healing Pipeline has automatically detected and fixed a CI/CD failure in your repository.\n\nRepository: {{ $('GitHub Failure Webhook').first().json.body.repo }}\nFix Title: {{ $('Extract Ai Responce').first().json.pr_title }}\n\nA Pull Request has been created. Please review and merge:\nhttps://github.com/{{ $('GitHub Failure Webhook').first().json.body.repo }}/pulls\n\nBest regards,\nAI Self-Healing System",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2592,
+        0
+      ],
+      "id": "bc667eb4-f74d-4adf-a9e6-cb8d4f3073f5",
+      "name": "Send a message",
+      "webhookId": "187ab0ca-c8ea-4dbf-aebd-b3e4a33e85e6",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "i1jZRibYyRAXgDhS",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Fetch Logs": {
+      "main": [
+        [
+          {
+            "node": "Fetch Change File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Change File": {
+      "main": [
+        [
+          {
+            "node": "Fetch File content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch File content": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Extract Ai Responce",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GitHub Failure Webhook": {
+      "main": [
+        [
+          {
+            "node": "Fetch Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Ai Responce": {
+      "main": [
+        [
+          {
+            "node": "Create Branch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Branch": {
+      "main": [
+        [
+          {
+            "node": "Get File SHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get File SHA": {
+      "main": [
+        [
+          {
+            "node": "Push Fixed File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Push Fixed File": {
+      "main": [
+        [
+          {
+            "node": "Open Pull Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Pull Request": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "9f518c11-8571-4699-9566-96c0c81c14aa",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "id": "GI2Nq1DeHfoHpTA5",
+  "tags": []
+}
