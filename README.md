@@ -88,21 +88,24 @@ The n8n side is documented in [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md). It cov
 | # | Node | Type | What it does |
 |---|------|------|--------------|
 | 1 | **GitHub Failure Webhook** | Webhook (POST) | Receives the failure notification from GitHub Actions. |
-| 2 | **Fetch Logs** | HTTP Request | Gets the jobs and steps of the failed run. |
-| 3 | **Fetch Change File** | HTTP Request | Finds which file the failing commit changed. |
-| 4 | **Fetch File content** | HTTP Request | Reads the current content of that file. |
-| 5 | **Code in JavaScript** | Code | Combines logs, file name and file content into one prompt. |
-| 6 | **Message a model** | OpenAI | Sends the prompt and returns the proposed fix. |
-| 7 | **Extract Ai Responce** | Code | Pulls the fixed content and PR title out of the reply. Names the branch `ci-fix/<run_id>`. |
-| 8 | **Guardrail Check** | Code | Rejects fixes to test files or `.github/workflows/` (see [n8n/snippets/guardrail-check.js](n8n/snippets/guardrail-check.js)). |
-| 9 | **Create Branch** | HTTP Request | Creates the `ci-fix/` branch from the failing commit. |
-| 10 | **Get File SHA** | HTTP Request | Gets the file's current SHA, which GitHub requires to update a file. |
-| 11 | **Push Fixed File** | HTTP Request | Commits the fixed file to the branch. |
-| 12 | **Open Pull Request** | HTTP Request | Opens a pull request from the fix branch into `main`. |
+| 2 | **Not a fix branch?** | IF | Stops the run if the failing branch starts with `ci-fix/`. |
+| 3 | **Fetch Logs** | HTTP Request | Gets the jobs and steps of the failed run. |
+| 4 | **Fetch Change File** | HTTP Request | Finds which file the failing commit changed. |
+| 5 | **Fetch File content** | HTTP Request | Reads the current content of that file. |
+| 6 | **Code in JavaScript** | Code | Combines logs, file name and file content into one prompt. |
+| 7 | **Message a model** | OpenAI | Sends the prompt and returns the proposed fix. |
+| 8 | **Extract Ai Responce** | Code | Pulls the fixed content and PR title out of the reply. Names the branch `ci-fix/<run_id>`. |
+| 9 | **Guardrail Check** | Code | Rejects fixes to test files or `.github/workflows/` (see [n8n/snippets/guardrail-check.js](n8n/snippets/guardrail-check.js)). |
+| 10 | **Fix allowed?** | IF | Continues if the fix is allowed. If not, sends the rejection email. |
+| 11 | **Email: AI could not fix this** | Gmail | Sends the rejection reason and the logs link. |
+| 12 | **Create Branch** | HTTP Request | Creates the `ci-fix/` branch from the failing commit. |
+| 13 | **Get File SHA** | HTTP Request | Gets the file's current SHA, which GitHub requires to update a file. |
+| 14 | **Push Fixed File** | HTTP Request | Commits the fixed file to the branch. |
+| 15 | **Open Pull Request** | HTTP Request | Opens a pull request from the fix branch into `main`. |
 
 The early "fixed and pushed" email is removed from this workflow.
 
-**CI Result (webhook 2).** Receives the PR test result. On pass it emails you. On fail it counts the AI commits on the branch (see [n8n/snippets/count-attempts.js](n8n/snippets/count-attempts.js)). It either retries on the same branch or sends "could not fix". It is built by hand in n8n, following [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md).
+**CI Result (webhook 2).** Receives the PR test result. On pass it emails you. On fail it counts the AI commits on the branch (see [n8n/snippets/count-attempts.js](n8n/snippets/count-attempts.js)). It either retries on the same branch or sends "could not fix". Its nodes are listed in [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md).
 
 ### What the notifications look like
 
@@ -136,12 +139,15 @@ If the fix fails three times, the subject is `CI/CD: AI could not fix this`, and
 │       └── main.yml            # CI pipeline, fix-PR scope guard, result reporter, failure notifier
 ├── docs/                       # Demo video and workflow screenshot
 ├── n8n/
-│   ├── MANUAL_STEPS.md         # n8n changes to make in the UI, and how to test them
+│   ├── MANUAL_STEPS.md         # n8n setup, status, and export steps
+│   ├── scripts/
+│   │   └── sanitize-export.py  # Removes email addresses and instance id from exports
 │   ├── snippets/
 │   │   ├── guardrail-check.js  # Code node: blocks fixes to tests and workflows
 │   │   └── count-attempts.js   # Code node: counts AI attempts on a fix PR
 │   └── workflows/
-│       └── ai-fix-generator.json  # Export of the AI Fix Generator workflow
+│       ├── ai-fix-generator.json  # Export of the AI Fix Generator workflow (sanitized)
+│       └── ci-result.json         # Export of the CI Result workflow (sanitized)
 ├── index.js                    # Sample app entry (used by `npm run build`)
 ├── test.js                     # Smoke test (used by `npm test`)
 ├── package.json
@@ -162,11 +168,11 @@ The Node.js app is intentionally tiny. It exists to give the pipeline something 
 
 ### 1. Set up n8n
 
-1. Import [n8n/workflows/ai-fix-generator.json](n8n/workflows/ai-fix-generator.json), or build the 12 nodes listed above by hand.
+1. Import [n8n/workflows/ai-fix-generator.json](n8n/workflows/ai-fix-generator.json), or build the 15 nodes listed in the table above by hand.
 2. Apply the changes in [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md) section 1. This includes the guardrail check and removing the early email.
 3. Add credentials in n8n: **OpenAI**, **Gmail (OAuth2)**, and the **GitHub PAT** (HTTP Bearer) used by the HTTP Request nodes.
 4. In the **GitHub Failure Webhook** node, use Header Auth so requests must carry the `x-webhook-secret` header.
-5. Build the **CI Result** workflow as described in [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md) section 2.
+5. Build the **CI Result** workflow as described in [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md) section 2. Its webhook path is `ci-result-c9e1`.
 6. Copy the **production** URL of each webhook and activate both workflows.
 
 ### 2. Add GitHub secrets
@@ -233,6 +239,7 @@ The result reporter (`report-to-n8n` job) sends this to the CI Result webhook:
 - **Never merges.** Nothing in the pipeline calls a merge endpoint.
 - **Authenticated webhooks.** The `x-webhook-secret` header stops anyone who finds a URL from triggering a workflow.
 - **Secrets stay in secrets.** Webhook URLs and secrets live in GitHub Actions secrets and n8n credentials, never in the repository.
+- **Exports are sanitized.** `n8n/scripts/sanitize-export.py` removes email addresses and the n8n instance id before a workflow export is committed. Run it on every export (see [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md), "Exporting the workflows").
 - **Fail loudly.** `curl --fail-with-body` makes a notifier step fail if n8n rejects the request, so a broken integration is visible.
 
 ## Limitations

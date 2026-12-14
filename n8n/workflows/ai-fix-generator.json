@@ -287,7 +287,7 @@
     },
     {
       "parameters": {
-        "sendTo": "<your-email@example.com>",
+        "sendTo": "<email-redacted>",
         "subject": "CICD Failuer: fixed and Push by AI",
         "emailType": "text",
         "message": "=Hello,\n\nThe AI Self-Healing Pipeline has automatically detected and fixed a CI/CD failure in your repository.\n\nRepository: {{ $('GitHub Failure Webhook').first().json.body.repo }}\nFix Title: {{ $('Extract Ai Responce').first().json.pr_title }}\n\nA Pull Request has been created. Please review and merge:\nhttps://github.com/{{ $('GitHub Failure Webhook').first().json.body.repo }}/pulls\n\nBest regards,\nAI Self-Healing System",
