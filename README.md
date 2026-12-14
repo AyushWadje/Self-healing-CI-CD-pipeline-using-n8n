@@ -88,21 +88,24 @@ The n8n side is documented in [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md). It cov
 | # | Node | Type | What it does |
 |---|------|------|--------------|
 | 1 | **GitHub Failure Webhook** | Webhook (POST) | Receives the failure notification from GitHub Actions. |
-| 2 | **Fetch Logs** | HTTP Request | Gets the jobs and steps of the failed run. |
-| 3 | **Fetch Change File** | HTTP Request | Finds which file the failing commit changed. |
-| 4 | **Fetch File content** | HTTP Request | Reads the current content of that file. |
-| 5 | **Code in JavaScript** | Code | Combines logs, file name and file content into one prompt. |
-| 6 | **Message a model** | OpenAI | Sends the prompt and returns the proposed fix. |
-| 7 | **Extract Ai Responce** | Code | Pulls the fixed content and PR title out of the reply. Names the branch `ci-fix/<run_id>`. |
-| 8 | **Guardrail Check** | Code | Rejects fixes to test files or `.github/workflows/` (see [n8n/snippets/guardrail-check.js](n8n/snippets/guardrail-check.js)). |
-| 9 | **Create Branch** | HTTP Request | Creates the `ci-fix/` branch from the failing commit. |
-| 10 | **Get File SHA** | HTTP Request | Gets the file's current SHA, which GitHub requires to update a file. |
-| 11 | **Push Fixed File** | HTTP Request | Commits the fixed file to the branch. |
-| 12 | **Open Pull Request** | HTTP Request | Opens a pull request from the fix branch into `main`. |
+| 2 | **Not a fix branch?** | IF | Stops the run if the failing branch starts with `ci-fix/`. |
+| 3 | **Fetch Logs** | HTTP Request | Gets the jobs and steps of the failed run. |
+| 4 | **Fetch Change File** | HTTP Request | Finds which file the failing commit changed. |
+| 5 | **Fetch File content** | HTTP Request | Reads the current content of that file. |
+| 6 | **Code in JavaScript** | Code | Combines logs, file name and file content into one prompt. |
+| 7 | **Message a model** | OpenAI | Sends the prompt and returns the proposed fix. |
+| 8 | **Extract Ai Responce** | Code | Pulls the fixed content and PR title out of the reply. Names the branch `ci-fix/<run_id>`. |
+| 9 | **Guardrail Check** | Code | Rejects fixes to test files or `.github/workflows/` (see [n8n/snippets/guardrail-check.js](n8n/snippets/guardrail-check.js)). |
+| 10 | **Fix allowed?** | IF | Continues if the fix is allowed. If not, sends the rejection email. |
+| 11 | **Email: AI could not fix this** | Gmail | Sends the rejection reason and the logs link. |
+| 12 | **Create Branch** | HTTP Request | Creates the `ci-fix/` branch from the failing commit. |
+| 13 | **Get File SHA** | HTTP Request | Gets the file's current SHA, which GitHub requires to update a file. |
+| 14 | **Push Fixed File** | HTTP Request | Commits the fixed file to the branch. |
+| 15 | **Open Pull Request** | HTTP Request | Opens a pull request from the fix branch into `main`. |
 
 The early "fixed and pushed" email is removed from this workflow.
 
-**CI Result (webhook 2).** Receives the PR test result. On pass it emails you. On fail it counts the AI commits on the branch (see [n8n/snippets/count-attempts.js](n8n/snippets/count-attempts.js)). It either retries on the same branch or sends "could not fix". It is built in n8n, and [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md) lists its nodes and status.
+**CI Result (webhook 2).** Receives the PR test result. On pass it emails you. On fail it counts the AI commits on the branch (see [n8n/snippets/count-attempts.js](n8n/snippets/count-attempts.js)). It either retries on the same branch or sends "could not fix". Its nodes are listed in [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md).
 
 ### What the notifications look like
 
@@ -165,7 +168,7 @@ The Node.js app is intentionally tiny. It exists to give the pipeline something 
 
 ### 1. Set up n8n
 
-1. Import [n8n/workflows/ai-fix-generator.json](n8n/workflows/ai-fix-generator.json), or build the 12 nodes listed above by hand.
+1. Import [n8n/workflows/ai-fix-generator.json](n8n/workflows/ai-fix-generator.json), or build the 15 nodes listed in the table above by hand.
 2. Apply the changes in [n8n/MANUAL_STEPS.md](n8n/MANUAL_STEPS.md) section 1. This includes the guardrail check and removing the early email.
 3. Add credentials in n8n: **OpenAI**, **Gmail (OAuth2)**, and the **GitHub PAT** (HTTP Bearer) used by the HTTP Request nodes.
 4. In the **GitHub Failure Webhook** node, use Header Auth so requests must carry the `x-webhook-secret` header.
